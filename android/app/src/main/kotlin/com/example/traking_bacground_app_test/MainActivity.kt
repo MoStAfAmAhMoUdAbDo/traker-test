@@ -1,0 +1,5 @@
+package com.example.traking_bacground_app_test
+
+import io.flutter.embedding.android.FlutterActivity
+
+class MainActivity : FlutterActivity()
