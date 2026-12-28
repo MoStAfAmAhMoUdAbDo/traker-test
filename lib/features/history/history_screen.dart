@@ -21,19 +21,34 @@ class _HistoryScreenState extends State<HistoryScreen> {
   late final LocationRepository _repository;
   List<LocationRecord> _records = const [];
   bool _loading = true;
+  late int _totalCount;
+  late int _pendingCount;
 
   @override
   void initState() {
     super.initState();
     _repository = widget.repository ?? LocationRepository();
-    widget.tracking.addListener(_reload);
+    _totalCount = widget.tracking.state.totalCount;
+    _pendingCount = widget.tracking.state.pendingCount;
+    widget.tracking.addListener(_onTrackingChanged);
     _reload();
   }
 
   @override
   void dispose() {
-    widget.tracking.removeListener(_reload);
+    widget.tracking.removeListener(_onTrackingChanged);
     super.dispose();
+  }
+
+  void _onTrackingChanged() {
+    final state = widget.tracking.state;
+    if (state.totalCount == _totalCount &&
+        state.pendingCount == _pendingCount) {
+      return;
+    }
+    _totalCount = state.totalCount;
+    _pendingCount = state.pendingCount;
+    _reload();
   }
 
   Future<void> _reload() async {

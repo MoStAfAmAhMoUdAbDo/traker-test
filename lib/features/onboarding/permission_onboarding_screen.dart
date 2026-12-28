@@ -98,8 +98,14 @@ class _PermissionOnboardingScreenState extends State<PermissionOnboardingScreen>
     if (_snapshot.isAndroid && !_snapshot.notificationGranted) {
       return _OnboardingStep.notification;
     }
-    return _OnboardingStep.battery;
+    if (_snapshot.isAndroid) {
+      return _OnboardingStep.battery;
+    }
+    return _OnboardingStep.background;
   }
+
+  bool get _readyToFinish =>
+      _snapshot.requiredGranted && (!_snapshot.isAndroid || _batterySeen);
 
   Future<void> _run(Future<PermissionSnapshot> Function() action) async {
     setState(() {
@@ -154,7 +160,10 @@ class _PermissionOnboardingScreenState extends State<PermissionOnboardingScreen>
     if (snapshot.isAndroid && !snapshot.notificationGranted) {
       return _OnboardingStep.notification;
     }
-    return _OnboardingStep.battery;
+    if (snapshot.isAndroid) {
+      return _OnboardingStep.battery;
+    }
+    return _OnboardingStep.background;
   }
 
   Future<void> _finishBatteryStep() async {
@@ -170,7 +179,7 @@ class _PermissionOnboardingScreenState extends State<PermissionOnboardingScreen>
     if (_finishing) {
       return;
     }
-    if (_snapshot.requiredGranted && (!_snapshot.isAndroid || _batterySeen)) {
+    if (_readyToFinish) {
       _finishing = true;
       await widget.onFinished();
     }
@@ -182,7 +191,7 @@ class _PermissionOnboardingScreenState extends State<PermissionOnboardingScreen>
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
-    if (_snapshot.requiredGranted && (!_snapshot.isAndroid || _batterySeen)) {
+    if (_readyToFinish) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _continueIfReady();
       });

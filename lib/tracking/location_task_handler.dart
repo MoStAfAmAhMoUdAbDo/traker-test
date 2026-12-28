@@ -33,8 +33,10 @@ class LocationTaskHandler extends TaskHandler {
   Future<void> onStart(DateTime timestamp, TaskStarter starter) async {
     DartPluginRegistrant.ensureInitialized();
 
+    _recorder.resume();
     final sessionActive = await _sessionStore.isActive();
     if (!sessionActive) {
+      _recorder.pause();
       await FlutterForegroundTask.stopService();
       return;
     }
@@ -56,7 +58,7 @@ class LocationTaskHandler extends TaskHandler {
     });
 
     await _startStream();
-    await _sync.syncPending();
+    unawaited(_syncAndNotify());
   }
 
   Future<void> _startStream() async {
@@ -70,15 +72,21 @@ class LocationTaskHandler extends TaskHandler {
 
   Future<void> _onLocation(Position position) async {
     final saved = await _recorder.recordIfAccepted(position);
-    await _sync.syncPending();
     if (!saved) {
-      FlutterForegroundTask.sendDataToMain({'type': 'location_synced'});
       return;
     }
     await FlutterForegroundTask.updateService(
       notificationText: 'Last recorded ${DateTime.now().toLocal()}',
     );
     FlutterForegroundTask.sendDataToMain({'type': 'location_saved'});
+    await _syncAndNotify();
+  }
+
+  Future<void> _syncAndNotify({bool force = false}) async {
+    final synced = await _sync.syncPending(force: force);
+    if (synced) {
+      FlutterForegroundTask.sendDataToMain({'type': 'location_synced'});
+    }
   }
 
   @override
@@ -89,7 +97,7 @@ class LocationTaskHandler extends TaskHandler {
     if (data['type'] == 'resume_stream') {
       _startStream();
     } else if (data['type'] == 'sync_pending') {
-      _sync.syncPending();
+      _syncAndNotify(force: true);
     }
   }
 
@@ -100,6 +108,7 @@ class LocationTaskHandler extends TaskHandler {
 
   @override
   Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {
+    _recorder.pause();
     await _streamOwner.stop();
     await _serviceStatusSubscription?.cancel();
     _serviceStatusSubscription = null;

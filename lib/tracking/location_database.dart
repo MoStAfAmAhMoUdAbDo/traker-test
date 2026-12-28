@@ -2,6 +2,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import 'location_record.dart';
+import 'tracking_counters.dart';
 
 class LocationDatabase {
   LocationDatabase._();
@@ -40,10 +41,18 @@ class LocationDatabase {
 
   Future<int> insert(LocationRecord record) async {
     final db = await database;
-    return db.insert(table, record.toMap()..remove('id'));
+    try {
+      final id = await db.insert(table, record.toMap()..remove('id'));
+      TrackingCounters.instance.addSqliteSaveSuccess();
+      return id;
+    } catch (_) {
+      TrackingCounters.instance.addSqliteSaveFailure();
+      rethrow;
+    }
   }
 
   Future<LocationRecord?> latest() async {
+    TrackingCounters.instance.addSqliteRead();
     final db = await database;
     final rows = await db.query(
       table,
@@ -57,6 +66,7 @@ class LocationDatabase {
   }
 
   Future<int> pendingCount() async {
+    TrackingCounters.instance.addSqliteRead();
     final db = await database;
     final result = await db.rawQuery(
       'SELECT COUNT(*) AS count FROM $table WHERE pending_sync = 1',
@@ -65,18 +75,21 @@ class LocationDatabase {
   }
 
   Future<int> totalCount() async {
+    TrackingCounters.instance.addSqliteRead();
     final db = await database;
     final result = await db.rawQuery('SELECT COUNT(*) AS count FROM $table');
     return Sqflite.firstIntValue(result) ?? 0;
   }
 
   Future<List<LocationRecord>> allRecords() async {
+    TrackingCounters.instance.addSqliteRead();
     final db = await database;
     final rows = await db.query(table, orderBy: 'recorded_at_ms DESC');
     return rows.map(LocationRecord.fromMap).toList();
   }
 
   Future<List<LocationRecord>> pendingRecords() async {
+    TrackingCounters.instance.addSqliteRead();
     final db = await database;
     final rows = await db.query(
       table,
@@ -88,11 +101,17 @@ class LocationDatabase {
 
   Future<void> markSynced(int id) async {
     final db = await database;
-    await db.update(
-      table,
-      {'pending_sync': 0},
-      where: 'id = ?',
-      whereArgs: [id],
-    );
+    try {
+      await db.update(
+        table,
+        {'pending_sync': 0},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      TrackingCounters.instance.addMarkSyncedSuccess();
+    } catch (_) {
+      TrackingCounters.instance.addMarkSyncedFailure();
+      rethrow;
+    }
   }
 }

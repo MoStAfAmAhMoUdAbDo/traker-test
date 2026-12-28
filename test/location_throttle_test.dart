@@ -9,7 +9,7 @@ void main() {
     expect(throttle.shouldAccept(now: start, lastAcceptedAt: null), isTrue);
   });
 
-  test('rejects a location before 55 seconds', () {
+  test('rejects a location at 54 seconds', () {
     expect(
       throttle.shouldAccept(
         now: start.add(const Duration(seconds: 54)),
@@ -26,6 +26,35 @@ void main() {
         lastAcceptedAt: start,
       ),
       isTrue,
+    );
+  });
+
+  test('subsequent updates keep the same 55-second minimum interval', () {
+    final secondAcceptedAt = start.add(const Duration(seconds: 55));
+
+    expect(
+      throttle.shouldAccept(
+        now: secondAcceptedAt.add(const Duration(seconds: 54)),
+        lastAcceptedAt: secondAcceptedAt,
+      ),
+      isFalse,
+    );
+    expect(
+      throttle.shouldAccept(
+        now: secondAcceptedAt.add(const Duration(seconds: 55)),
+        lastAcceptedAt: secondAcceptedAt,
+      ),
+      isTrue,
+    );
+  });
+
+  test('rejects a location when the clock moves backward', () {
+    expect(
+      throttle.shouldAccept(
+        now: start.subtract(const Duration(seconds: 1)),
+        lastAcceptedAt: start,
+      ),
+      isFalse,
     );
   });
 }

@@ -192,4 +192,41 @@ void main() {
     expect(store.seen, isTrue);
     expect(finished, isTrue);
   });
+
+  testWidgets('iOS skips battery guidance after location is allowed', (
+    WidgetTester tester,
+  ) async {
+    var finished = false;
+    final service = _FakePermissionService(
+      const PermissionSnapshot(
+        locationServicesOn: true,
+        location: LocationPermission.always,
+        notificationGranted: true,
+        notificationPermanentlyDenied: false,
+        batteryOptimizationIgnored: true,
+        isAndroid: false,
+      ),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: PermissionOnboardingScreen(
+          tracking: _manager(service),
+          auth: _FakeAuthController(),
+          permissionService: service,
+          store: _FakeStore(),
+          onFinished: () async {
+            finished = true;
+          },
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('Battery guidance'), findsNothing);
+    expect(find.text('Allow unrestricted battery use'), findsNothing);
+    expect(finished, isTrue);
+  });
 }

@@ -4,6 +4,7 @@ import '../core/network/api_client.dart';
 import '../core/network/api_config.dart';
 import '../core/network/json_read.dart';
 import 'location_record.dart';
+import 'tracking_counters.dart';
 
 class LocationPingApi {
   LocationPingApi({Dio? dio}) : _dio = dio ?? createApiClient();
@@ -20,6 +21,7 @@ class LocationPingApi {
       throw const LocationPingException('Sign in again to upload location.');
     }
 
+    TrackingCounters.instance.addApiRequest();
     final response = await _dio.post<dynamic>(
       ApiConfig.locationPingPath,
       data: {

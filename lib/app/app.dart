@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../core/theme/app_theme.dart';
@@ -6,6 +8,7 @@ import '../features/auth/login_screen.dart';
 import '../features/onboarding/onboarding_store.dart';
 import '../features/onboarding/permission_onboarding_screen.dart';
 import '../tracking/location_tracking_manager.dart';
+import '../tracking/tracking_counters.dart';
 import 'app_shell.dart';
 
 class GirozApp extends StatefulWidget {
@@ -48,7 +51,12 @@ class _GirozAppState extends State<GirozApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      unawaited(TrackingCounters.instance.persistNow());
+    }
     if (state == AppLifecycleState.resumed && _auth.isLoggedIn) {
+      unawaited(TrackingCounters.instance.noteMissingIntervalIfNeeded());
       _prepareTracking();
     }
   }

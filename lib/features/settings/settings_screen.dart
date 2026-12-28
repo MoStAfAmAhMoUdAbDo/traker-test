@@ -2,8 +2,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_card.dart';
+import '../../tracking/diagnostics_config.dart';
 import '../../tracking/location_tracking_manager.dart';
 import '../auth/auth_controller.dart';
+import 'tracking_diagnostics_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({
@@ -77,7 +79,22 @@ class SettingsScreen extends StatelessWidget {
                       onPressed: () => tracking.openFixSettings(),
                       child: const Text('Open system settings'),
                     ),
-                    if (state.showBatteryHelp) ...[
+                    if (diagnosticsActive) ...[
+                      const SizedBox(height: 8),
+                      OutlinedButton(
+                        onPressed: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) =>
+                                  TrackingDiagnosticsScreen(tracking: tracking),
+                            ),
+                          );
+                        },
+                        child: const Text('Tracking diagnostics'),
+                      ),
+                    ],
+                    if (state.showBatteryHelp &&
+                        tracking.permissions.isAndroid) ...[
                       const SizedBox(height: 8),
                       OutlinedButton(
                         onPressed: () =>

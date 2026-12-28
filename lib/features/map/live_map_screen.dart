@@ -31,7 +31,8 @@ class LiveMapScreen extends StatefulWidget {
   State<LiveMapScreen> createState() => _LiveMapScreenState();
 }
 
-class _LiveMapScreenState extends State<LiveMapScreen> {
+class _LiveMapScreenState extends State<LiveMapScreen>
+    with WidgetsBindingObserver {
   static const _refreshInterval = Duration(seconds: 20);
 
   final MapController _mapController = MapController();
@@ -44,10 +45,12 @@ class _LiveMapScreenState extends State<LiveMapScreen> {
   List<TeamPosition> _positions = const [];
   String? _selectedUserId;
   int _requestId = 0;
+  bool _inBackground = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _api = widget.teamPositionsApi ?? TeamPositionsApi();
     widget.auth.addListener(_onAuthChanged);
     try {
@@ -75,7 +78,21 @@ class _LiveMapScreenState extends State<LiveMapScreen> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final inBackground =
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached;
+    if (state == AppLifecycleState.inactive || inBackground == _inBackground) {
+      return;
+    }
+    _inBackground = inBackground;
+    _syncRefresh();
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.auth.removeListener(_onAuthChanged);
     _refreshTimer?.cancel();
     _connectivitySubscription?.cancel();
@@ -111,7 +128,8 @@ class _LiveMapScreenState extends State<LiveMapScreen> {
   }
 
   void _syncRefresh() {
-    final shouldRefresh = widget.isActive && widget.auth.isManager;
+    final shouldRefresh =
+        widget.isActive && widget.auth.isManager && !_inBackground;
     if (!shouldRefresh) {
       _refreshTimer?.cancel();
       _refreshTimer = null;

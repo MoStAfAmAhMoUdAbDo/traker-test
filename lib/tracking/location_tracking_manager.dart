@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:geolocator/geolocator.dart';
 
@@ -15,6 +16,7 @@ import 'location_settings_factory.dart';
 import 'location_stream_owner.dart';
 import 'location_sync_service.dart';
 import 'location_task_handler.dart';
+import 'tracking_counters.dart';
 import 'tracking_session_store.dart';
 import 'tracking_ui_state.dart';
 
@@ -60,6 +62,15 @@ class LocationTrackingManager extends ChangeNotifier {
   StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
   bool _starting = false;
   bool _initialized = false;
+  bool _handlingIosLocation = false;
+  int _startGeneration = 0;
+
+  bool get _appInBackground {
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    return lifecycle == AppLifecycleState.paused ||
+        lifecycle == AppLifecycleState.hidden ||
+        lifecycle == AppLifecycleState.detached;
+  }
 
   bool get _isAndroid => !kIsWeb && Platform.isAndroid;
   bool get _isIOS => !kIsWeb && Platform.isIOS;
@@ -102,6 +113,10 @@ class LocationTrackingManager extends ChangeNotifier {
       _onConnectivityChanged,
     );
 
+    if (_isIOS) {
+      await TrackingCounters.instance.initialize();
+    }
+
     await refreshStatus();
   }
 
@@ -121,29 +136,57 @@ class LocationTrackingManager extends ChangeNotifier {
       return;
     }
     _starting = true;
+    final generation = _startGeneration;
     _setState(_state.copyWith(isBusy: true, clearError: true));
+    unawaited(TrackingCounters.instance.recordEvent('start_requested'));
 
     try {
       final ready = await _verifyReadyToTrack();
+      if (generation != _startGeneration) {
+        await _abortStart();
+        return;
+      }
       if (!ready) {
         await _sessionStore.setActive(false);
+        unawaited(TrackingCounters.instance.recordEvent('start_blocked'));
         await refreshStatus();
         return;
       }
 
+      _recorder.resume();
       await _sessionStore.setActive(true);
+      if (generation != _startGeneration) {
+        await _abortStart();
+        return;
+      }
 
       if (_isAndroid) {
         await _startAndroidService();
+        if (generation != _startGeneration) {
+          await _abortStart();
+          return;
+        }
         FlutterForegroundTask.sendDataToTask({'type': 'sync_pending'});
       } else {
         await _startIosStream();
-        await _syncService.syncPending();
+        if (generation != _startGeneration) {
+          await _abortStart();
+          return;
+        }
+        unawaited(_syncAndRefresh());
       }
 
+      unawaited(TrackingCounters.instance.markTrackingStarted());
+      unawaited(TrackingCounters.instance.recordEvent('start_ok'));
       await refreshStatus();
     } catch (error) {
-      await _sessionStore.setActive(false);
+      TrackingCounters.instance.addStartFailure();
+      unawaited(
+        TrackingCounters.instance.recordEvent('start_failed', {
+          'errorType': error.runtimeType.toString(),
+        }),
+      );
+      await _abortStart();
       _setState(
         _state.copyWith(
           isActive: false,
@@ -159,12 +202,26 @@ class LocationTrackingManager extends ChangeNotifier {
   }
 
   Future<void> stop() async {
+    _startGeneration += 1;
+    unawaited(TrackingCounters.instance.recordEvent('stop_requested'));
+    _recorder.pause();
     await _sessionStore.setActive(false);
     await _stopIosStream();
     if (_isAndroid && await FlutterForegroundTask.isRunningService) {
       await FlutterForegroundTask.stopService();
     }
+    unawaited(_syncService.syncPending(force: true));
+    unawaited(TrackingCounters.instance.recordEvent('tracking_stopped'));
     await refreshStatus();
+  }
+
+  Future<void> _abortStart() async {
+    _recorder.pause();
+    await _sessionStore.setActive(false);
+    await _stopIosStream();
+    if (_isAndroid && await FlutterForegroundTask.isRunningService) {
+      await FlutterForegroundTask.stopService();
+    }
   }
 
   Future<void> requestBackgroundPermission() async {
@@ -272,12 +329,14 @@ class LocationTrackingManager extends ChangeNotifier {
       return false;
     }
 
-    try {
-      await Geolocator.getCurrentPosition(
-        locationSettings: trackingLocationSettings(),
-      ).timeout(const Duration(seconds: 20));
-    } on TimeoutException {
-      // A slow first fix is acceptable.
+    if (!_isIOS) {
+      try {
+        await Geolocator.getCurrentPosition(
+          locationSettings: trackingLocationSettings(),
+        ).timeout(const Duration(seconds: 20));
+      } on TimeoutException {
+        // A slow first fix is acceptable.
+      }
     }
 
     return true;
@@ -302,17 +361,45 @@ class LocationTrackingManager extends ChangeNotifier {
   }
 
   Future<void> _startIosStream() async {
+    TrackingCounters.instance.start();
     await _iosStream.start();
   }
 
   Future<void> _onIosLocation(Position position) async {
-    await _recorder.recordIfAccepted(position);
-    await _syncService.syncPending();
+    if (_handlingIosLocation) {
+      return;
+    }
+    _handlingIosLocation = true;
+    try {
+      final saved = await _recorder.recordIfAccepted(position);
+      if (!saved) {
+        return;
+      }
+      await _refreshIfForeground();
+      unawaited(_syncAndRefresh());
+    } finally {
+      _handlingIosLocation = false;
+    }
+  }
+
+  Future<void> _syncAndRefresh({bool force = false}) async {
+    final synced = await _syncService.syncPending(force: force);
+    if (synced) {
+      await _refreshIfForeground();
+    }
+  }
+
+  Future<void> _refreshIfForeground() async {
+    // GirozApp refreshes status again when the app resumes.
+    if (_appInBackground) {
+      return;
+    }
     await refreshStatus();
   }
 
   Future<void> _stopIosStream() async {
     await _iosStream.stop();
+    await TrackingCounters.instance.stop();
   }
 
   Future<void> _onServiceStatus(ServiceStatus status) async {
@@ -349,11 +436,13 @@ class LocationTrackingManager extends ChangeNotifier {
       if (_isAndroid) {
         if (await FlutterForegroundTask.isRunningService) {
           FlutterForegroundTask.sendDataToTask({'type': 'sync_pending'});
+        } else {
+          await _syncAndRefresh(force: true);
         }
+        await refreshStatus();
       } else {
-        await _syncService.syncPending();
+        await _syncAndRefresh(force: true);
       }
-      await refreshStatus();
     }
   }
 
@@ -418,7 +507,9 @@ class LocationTrackingManager extends ChangeNotifier {
   @override
   void dispose() {
     FlutterForegroundTask.removeTaskDataCallback(_onTaskData);
+    _recorder.pause();
     _iosStream.stop();
+    unawaited(TrackingCounters.instance.stop());
     _serviceStatusSubscription?.cancel();
     _connectivitySubscription?.cancel();
     super.dispose();
